@@ -16,19 +16,19 @@ from urllib.request import urlopen
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = "1.7.4"
 JAR_URL = f"https://github.com/tlaplus/tlaplus/releases/download/v{VERSION}/tla2tools.jar"
+JAR_BYTES = 2_274_532
 JAR_SHA256 = "936a262061c914694dfd669a543be24573c45d5aa0ff20a8b96b23d01e050e88"
 
 
 def checker(directory):
     supplied = os.environ.get("TLA2TOOLS_JAR")
-    if supplied:
-        jar = Path(supplied).resolve()
-    else:
-        jar = directory / "tla2tools.jar"
-        with urlopen(JAR_URL, timeout=60) as response:
-            jar.write_bytes(response.read())
-    if hashlib.sha256(jar.read_bytes()).hexdigest() != JAR_SHA256:
+    jar = Path(supplied).resolve() if supplied else directory / "tla2tools.jar"
+    with (jar.open("rb") if supplied else urlopen(JAR_URL, timeout=60)) as source:
+        data = source.read(JAR_BYTES + 1)
+    if len(data) != JAR_BYTES or hashlib.sha256(data).hexdigest() != JAR_SHA256:
         raise ValueError(f"Expected the official TLA+ tools {VERSION} jar: {jar}")
+    if not supplied:
+        jar.write_bytes(data)
     return jar
 
 
