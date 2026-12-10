@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use slicer_router_core::{Config, ConfigError, Slicer};
+use slicer_router_core::{Config, ConfigError, OrganizerDestination, OrganizerPreference, Slicer};
 use tempfile::TempDir;
 
 fn config_file(contents: &str) -> (TempDir, PathBuf) {
@@ -39,6 +39,111 @@ fn a_partial_file_fills_in_the_rest() {
     let config = Config::load(&path).unwrap();
     assert_eq!(config.default_slicer, Some(Slicer::PrusaSlicer));
     assert!(config.overrides.is_empty() && config.warnings.is_empty());
+}
+
+#[test]
+fn old_configs_leave_the_organizer_unasked() {
+    let (_dir, path) = config_file(r#"{"default_slicer":"prusa-slicer","theme":"dark"}"#);
+    let mut config = Config::load_for_update(&path).unwrap();
+    assert_eq!(config.organizer(), &OrganizerPreference::NeverAsked);
+    assert!(config.warnings.is_empty());
+
+    config.remember_choice(Some(Slicer::BambuStudio), Slicer::OrcaSlicer);
+    config.save(&path).unwrap();
+    let saved = saved_json(&path);
+    assert!(saved.get("organizer").is_none());
+    assert_eq!(saved["theme"], "dark");
+    assert_eq!(saved["overrides"]["bambu-studio"], "orca-slicer");
+}
+
+#[test]
+fn enabling_and_turning_off_the_organizer_survive_config_reload() {
+    let (dir, path) = config_file(r#"{"default_slicer":"prusa-slicer","theme":"dark"}"#);
+    let destination = dir.path().join("Downloaded Projects");
+    let mut config = Config::load_for_update(&path).unwrap();
+    config.set_organizer(OrganizerPreference::Enabled {
+        destination: OrganizerDestination::try_from(destination.clone()).unwrap(),
+    });
+    config.save(&path).unwrap();
+    assert_eq!(
+        saved_json(&path)["organizer"],
+        serde_json::json!({"state": "enabled", "destination": destination})
+    );
+    let mut reloaded = Config::load_for_update(&path).unwrap();
+    assert_eq!(reloaded, config);
+
+    reloaded.set_organizer(OrganizerPreference::Off);
+    reloaded.save(&path).unwrap();
+    assert_eq!(
+        Config::load(&path).unwrap().organizer(),
+        &OrganizerPreference::Off
+    );
+    let saved = saved_json(&path);
+    assert_eq!(saved["organizer"], serde_json::json!({"state": "off"}));
+    assert_eq!(saved["theme"], "dark");
+    assert_eq!(saved["default_slicer"], "prusa-slicer");
+}
+
+#[test]
+fn malformed_organizer_preferences_leave_routing_intact_and_organizing_off() {
+    for organizer in [
+        "null",
+        "true",
+        r#"{"state":"future"}"#,
+        r#"{"state":"enabled"}"#,
+        r#"{"state":"enabled","destination":""}"#,
+        r#"{"state":"enabled","destination":"Projects"}"#,
+    ] {
+        let (_dir, path) = config_file(&format!(
+            r#"{{"default_slicer":"prusa-slicer","overrides":{{"bambu-studio":"orca-slicer"}},"organizer":{organizer}}}"#
+        ));
+        let config = Config::load_for_update(&path).unwrap();
+        assert_eq!(config.organizer(), &OrganizerPreference::Off, "{organizer}");
+        assert_eq!(config.default_slicer, Some(Slicer::PrusaSlicer));
+        assert_eq!(config.overrides[&Slicer::BambuStudio], Slicer::OrcaSlicer);
+        assert_eq!(config.warnings.len(), 1, "{organizer}");
+    }
+}
+
+#[test]
+fn routing_edits_preserve_newer_organizer_settings_until_explicitly_replaced() {
+    for state in ["paused", "off"] {
+        let organizer = serde_json::json!({"state": state, "future_option": "preserve"});
+        let (_dir, path) = config_file(&serde_json::json!({"organizer": organizer}).to_string());
+        let mut config = Config::load_for_update(&path).unwrap();
+        config.remember_choice(None, Slicer::PrusaSlicer);
+        config.save(&path).unwrap();
+        assert_eq!(saved_json(&path)["organizer"], organizer);
+        config.set_organizer(OrganizerPreference::Off);
+        config.save(&path).unwrap();
+        assert_eq!(
+            saved_json(&path)["organizer"],
+            serde_json::json!({"state": "off"})
+        );
+    }
+}
+
+#[test]
+fn an_organizer_destination_requires_an_absolute_path() {
+    assert!(OrganizerDestination::try_from(PathBuf::new()).is_err());
+    assert!(OrganizerDestination::try_from(PathBuf::from("Projects")).is_err());
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("Projects");
+    assert!(OrganizerDestination::try_from(dir.path().join("bad\0name")).is_err());
+    let destination = OrganizerDestination::try_from(path.clone()).unwrap();
+    assert_eq!(destination.as_path(), path);
+}
+
+#[cfg(unix)]
+#[test]
+fn an_organizer_destination_must_be_representable_in_the_config() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join(OsString::from_vec(vec![0xff]));
+    assert!(OrganizerDestination::try_from(path).is_err());
 }
 
 #[test]
