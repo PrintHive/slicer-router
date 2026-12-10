@@ -106,6 +106,16 @@ fn malformed_organizer_preferences_leave_routing_intact_and_organizing_off() {
 }
 
 #[test]
+fn repairing_the_organizer_clears_only_its_load_warning() {
+    let (_dir, path) = config_file(r#"{"organizer":false,"default_slicer":"unknown"}"#);
+    let mut config = Config::load(&path).unwrap();
+    assert_eq!(config.warnings.len(), 2);
+    config.set_organizer(OrganizerPreference::Off);
+    assert_eq!(config.warnings.len(), 1);
+    assert!(config.warnings[0].contains("default_slicer"));
+}
+
+#[test]
 fn routing_edits_preserve_newer_organizer_settings_until_explicitly_replaced() {
     for state in ["paused", "off"] {
         let organizer = serde_json::json!({"state": state, "future_option": "preserve"});

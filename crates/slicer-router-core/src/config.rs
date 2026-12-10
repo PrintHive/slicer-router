@@ -15,6 +15,8 @@ use crate::slicer::Slicer;
 /// Environment variable that replaces the default config file location.
 pub const CONFIG_PATH_ENV: &str = "SLICER_ROUTER_CONFIG";
 
+const ORGANIZER_WARNING_PREFIX: &str = "Could not load the organizer preference. ";
+
 /// User choices that [`route`](crate::route) consults.
 ///
 /// Stored as JSON, for example:
@@ -91,7 +93,7 @@ impl From<RawConfig> for Config {
         let organizer = match raw.extra.get("organizer") {
             None => OrganizerPreference::NeverAsked,
             Some(value) => OrganizerPreference::deserialize(value).unwrap_or_else(|err| {
-                warnings.push(format!("Could not load the organizer preference. {err}"));
+                warnings.push(format!("{ORGANIZER_WARNING_PREFIX}{err}"));
                 OrganizerPreference::Off
             }),
         };
@@ -148,6 +150,8 @@ impl Config {
             );
         }
         self.organizer = preference;
+        self.warnings
+            .retain(|warning| !warning.starts_with(ORGANIZER_WARNING_PREFIX));
     }
 
     /// Where the config lives: `$SLICER_ROUTER_CONFIG` if set, otherwise
