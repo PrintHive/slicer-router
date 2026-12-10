@@ -9,10 +9,13 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::organizer::OrganizerPreference;
 use crate::slicer::Slicer;
 
 /// Environment variable that replaces the default config file location.
 pub const CONFIG_PATH_ENV: &str = "SLICER_ROUTER_CONFIG";
+
+const ORGANIZER_WARNING_PREFIX: &str = "Could not load the organizer preference. ";
 
 /// User choices that [`route`](crate::route) consults.
 ///
@@ -23,9 +26,8 @@ pub const CONFIG_PATH_ENV: &str = "SLICER_ROUTER_CONFIG";
 /// ```
 ///
 /// Loading is lenient so that a newer or hand-edited file never locks the
-/// router out: a slicer id this version does not know is skipped with an entry
-/// in [`Config::warnings`], and top-level keys it does not know are kept and
-/// written back by [`Config::save`].
+/// router out. Unrecognized settings are reported in [`Config::warnings`], and
+/// unknown top-level keys are kept and written back by [`Config::save`].
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "RawConfig")]
 #[non_exhaustive]
@@ -35,10 +37,13 @@ pub struct Config {
     pub default_slicer: Option<Slicer>,
     /// Detected slicer to the slicer that should open its files instead.
     pub overrides: BTreeMap<Slicer, Slicer>,
+    /// Whether to organize downloaded projects and where to put them.
+    #[serde(skip)]
+    organizer: OrganizerPreference,
     /// What [`Config::load`] skipped, in plain words. Never saved.
     #[serde(skip)]
     pub warnings: Vec<String>,
-    /// Top-level keys this version does not use, kept so saving does not erase them.
+    /// Original organizer JSON and unknown keys, preserved during unrelated edits.
     #[serde(flatten)]
     extra: Map<String, Value>,
 }
@@ -85,9 +90,17 @@ impl From<RawConfig> for Config {
                 "overrides: expected an object of slicer ids, got {other}; ignored"
             )),
         }
+        let organizer = match raw.extra.get("organizer") {
+            None => OrganizerPreference::NeverAsked,
+            Some(value) => OrganizerPreference::deserialize(value).unwrap_or_else(|err| {
+                warnings.push(format!("{ORGANIZER_WARNING_PREFIX}{err}"));
+                OrganizerPreference::Off
+            }),
+        };
         Config {
             default_slicer,
             overrides,
+            organizer,
             warnings,
             extra: raw.extra,
         }
@@ -120,6 +133,27 @@ pub enum ConfigError {
 }
 
 impl Config {
+    /// The effective choice. Unsupported organizer settings leave moving disabled.
+    pub fn organizer(&self) -> &OrganizerPreference {
+        &self.organizer
+    }
+
+    /// An explicit organizer edit replaces any preference written by a newer app.
+    pub fn set_organizer(&mut self, preference: OrganizerPreference) {
+        if preference == OrganizerPreference::NeverAsked {
+            self.extra.remove("organizer");
+        } else {
+            self.extra.insert(
+                "organizer".to_owned(),
+                serde_json::to_value(&preference)
+                    .expect("validated organizer preference serializes"),
+            );
+        }
+        self.organizer = preference;
+        self.warnings
+            .retain(|warning| !warning.starts_with(ORGANIZER_WARNING_PREFIX));
+    }
+
     /// Where the config lives: `$SLICER_ROUTER_CONFIG` if set, otherwise
     /// `~/Library/Application Support/Slicer Router/config.json` on macOS,
     /// `%APPDATA%\Slicer Router\config.json` on Windows and
@@ -146,8 +180,8 @@ impl Config {
 
     /// Read the config at `path`. A missing file is the default config.
     ///
-    /// Fails only when the file cannot be read or is not a JSON object. Slicer
-    /// ids this version does not know are reported in [`Config::warnings`].
+    /// Fails only when the file cannot be read or is not a JSON object.
+    /// Invalid settings are reported in [`Config::warnings`].
     pub fn load(path: &Path) -> Result<Config, ConfigError> {
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|source| ConfigError::Parse {

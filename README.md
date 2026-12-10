@@ -394,6 +394,28 @@ if let Route::Launch { slicer, .. } = route(&verdict, &slicers, &Config::default
 rules to evidence you already read. `Verdict::no_signal()` is what the app uses
 for an unreadable file, so the chosen slicer shows its own error.
 
+### Download organizer contract
+
+The Rust library defines the preference, observed file identity, and move
+outcome for a proposed Downloads organizer. The desktop feature is still in
+development. Two bounded TLA+ models specify when a download can be moved
+and when its source can be removed.
+
+Run both checks with Python 3 and Java 11 or newer:
+
+```sh
+python3 scripts/check-organizer-model.py lifecycle
+python3 scripts/check-organizer-model.py moves
+```
+
+Each command checks the design and requires the deliberately broken variants
+to produce their expected counterexamples. Add `--traces` to see those paths.
+The runner downloads a checksum-pinned TLC jar. For offline runs, set
+`TLA2TOOLS_JAR` to a local copy of the official v1.7.4 jar.
+
+[Lifecycle model and assumptions](.agents/skills/verify-download-organizer-lifecycle/SKILL.md)
+· [Move model and assumptions](.agents/skills/verify-download-organizer-moves/SKILL.md)
+
 ## Status
 
 Verified on macOS: detection against real slicer output, discovery of the four
